@@ -1,0 +1,436 @@
+package parse;
+
+import ast.*;
+import sbnf.ParseException;
+import sbnf.lex.Lexer;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedList;
+import java.util.List;
+
+/** Parse an LPL program and build its AST.  */
+public class LPLParser {
+
+    public static final String LPL_SBNF_FILE = "data/LPL-A.sbnf";
+
+    private Lexer lex;
+
+    /**
+     * Initialise a new LPL parser.
+     */
+    public LPLParser() {
+        lex = new Lexer(LPL_SBNF_FILE);
+    }
+
+    /** Parse an LPL source file and return its AST.
+     *
+     * @param sourcePath a path to an LPL source file
+     * @return the Program AST for the parsed LPL program
+     * @throws ParseException if the source file contains syntax errors
+     * @throws IOException
+     */
+    public Program parse(String sourcePath) throws IOException {
+        lex.readFile(sourcePath);
+        lex.next();
+        Program prog = Program();
+        if (!lex.tok().isType("EOF")) {
+            throw new ParseException(lex.tok(), "EOF");
+        }
+        return prog;
+    }
+
+    private Program Program() {
+        List<VarDecl> globals = new LinkedList<>();
+        List<Stm> body = new LinkedList<>();
+        lex.eat("BEGIN");
+        while (lex.tok().isType("INT_TYPE")) {
+            globals.add(GlobalVarDecl());
+        }
+        while (!lex.tok().isType("END")) {
+            body.add(Stm());
+        }
+        lex.eat("END");
+        while (lex.tok().isType("FUN") || lex.tok().isType("PROC")){
+            funcOrProcDef();
+        }
+        return new Program(globals, body);
+    }
+    private void funcOrProcDef() {
+        Stm statements;
+        switch (lex.tok().type) {
+            case "FUN":
+                lex.eat("FUN");
+                Type returnType = Type();
+                MethodDef();
+                break;
+            case "PROC" :
+                lex.eat("PROC");
+                MethodDef();
+                break;
+            default :
+                throw new ParseException(lex.tok(), "PROC", "FUN");
+
+        }
+    }
+
+    private void MethodDef(){
+        String id = lex.eat("ID");
+        lex.eat("LBR");
+        formals();
+        lex.eat("RBR");
+        lex.eat("LCBR");
+        List<VarDecl> decls = NonFormalVarDeclKleene();
+        List<Stm> stms = new ArrayList<>();
+        while (!lex.tok().isType("RCBR")){
+            stms.add(Stm());
+        }
+        lex.eat("RCBR");
+
+    }
+
+    private void formals(){
+        List<VarDecl> Decls = new ArrayList<>();
+        if (lex.tok().isType("INT_TYPE")){
+            Type t = Type();
+            String id = lex.eat("ID");
+                Decls.add(new VarDecl(new TypeInt(), id));
+                while (lex.tok().isType("COMMA")){
+                    lex.eat("COMMA");
+                    t = Type();
+                    id = lex.eat("ID");
+                    Decls.add(new VarDecl(new TypeInt(), id));
+                }
+        }
+    }
+
+
+    private List<VarDecl> NonFormalVarDeclKleene() {
+        switch(lex.tok().type) {
+            case "INT_TYPE": {
+                VarDecl varDecl = GlobalVarDecl();
+                List<VarDecl> rest = NonFormalVarDeclKleene();
+                rest.add(0, varDecl);
+                return rest;
+            }
+            default:
+                return new ArrayList<>();
+        }
+    }
+
+    private Type Type() {
+        lex.eat("INT_TYPE");
+        Type t = new TypeInt();
+
+        int dimensions = 0;
+        while (lex.tok().type.equals("LSQBR")) {
+            lex.eat("LSQBR");
+            lex.eat("RSQBR");
+            dimensions++;
+        }
+
+        return (dimensions == 0) ? new TypeInt() : new TypeArray();
+    }
+
+
+    private VarDecl GlobalVarDecl() {
+        Type t = Type();
+        String id = lex.eat("ID");
+        lex.eat("SEMIC");
+        return new VarDecl(t, id);
+    }
+
+    private Stm Stm() {
+        switch (lex.tok().type) {
+            case "ID": {
+                String id = lex.eat("ID");
+                Stm statement = StmIDFactor(id);
+                lex.eat("SEMIC");
+                return statement;
+            }
+            case "IF": {
+                lex.next();
+                lex.eat("LBR");
+                Exp e = Exp();
+                lex.eat("RBR");
+                Stm trueBranch = Stm();
+                lex.eat("ELSE");
+                Stm falseBranch = Stm();
+                return new StmIf(e, trueBranch, falseBranch);
+            }
+            case "WHILE": {
+                lex.next();
+                lex.eat("LBR");
+                Exp e = Exp();
+                lex.eat("RBR");
+                return new StmWhile(e, Stm());
+            }
+            case "PRINT": {
+                lex.next();
+                Exp e = Exp();
+                lex.eat("SEMIC");
+                return new StmPrint(e);
+            }
+            case "PRINTLN": {
+                lex.next();
+                Exp e = Exp();
+                lex.eat("SEMIC");
+                return new StmPrintln(e);
+            }
+            case "PRINTCH": {
+                lex.next();
+                Exp e = Exp();
+                lex.eat("SEMIC");
+                return new StmPrintChar(e);
+            }
+            case "NEWLINE": {
+                lex.next();
+                lex.eat("SEMIC");
+                return new StmNewline();
+            }
+            case "LCBR": {
+                lex.next();
+                List<Stm> stms = new LinkedList<>();
+                while (!lex.tok().isType("RCBR")) {
+                    stms.add(Stm());
+                }
+                lex.eat("RCBR");
+                return new StmBlock(stms);
+            }
+            case "SWITCH": {
+                lex.next();
+                lex.eat("LBR");
+                Exp caseExp = Exp();
+                lex.eat("RBR");
+                lex.eat("LCBR");
+                List<StmSwitch.Case> cases = new ArrayList<>();
+                while (!lex.tok().isType("DEFAULT")) {
+                    cases.add(SwitchCase());
+                }
+                lex.eat("DEFAULT");
+                lex.eat("COLON");
+                Stm defaultCase = Stm();
+                lex.eat("RCBR");
+                return new StmSwitch(caseExp, defaultCase, cases);
+            }
+            case "RETURN" : {
+                lex.eat("RETURN");
+                Stm statement = StmReturnFactor();
+                lex.eat("SEMIC");
+                return statement;
+
+            }
+            default:
+                throw new ParseException(lex.tok(), "ID", "IF", "WHILE", "PRINT", "PRINTLN", "PRINTCH", "NEWLINE", "LCBR", "SWITCH");
+        }
+    }
+    private Stm StmReturnFactor(){
+        if (!lex.tok().type.equals("SEMIC")){
+            Exp e = Exp();
+            return new StmReturn(e);
+        }else{
+            return new StmReturn();
+        }
+    }
+    private List<Exp> Actuals(){
+        List<Exp> elist = new ArrayList<>();
+        if (!lex.tok().isType("RBR")) {
+            Exp e = Exp();
+            elist.add(e);
+        }
+        while (lex.tok().type.equals("COMMA")){
+            lex.eat("COMMA");
+            Exp e = Exp();
+            elist.add(e);
+        }
+        return elist;
+    }
+
+    private Stm StmIDFactor(String id) {
+        List<Exp> indices = new ArrayList<>();
+
+        while (lex.tok().type.equals("LSQBR")) {
+            lex.eat("LSQBR");
+            indices.add(Exp());
+            lex.eat("RSQBR");
+        }
+
+        if (lex.tok().type.equals("ASSIGN")) {
+            lex.eat("ASSIGN");
+            Exp value = Exp();
+            return new StmAssignIndexed(id, indices, value);
+        } else if (lex.tok().type.equals("LBR")) {
+            lex.eat("LBR");
+            List<Exp> actuals = Actuals();
+            lex.eat("RBR");
+            return new StmMethodCall(id, actuals);
+        }
+
+        throw new ParseException(lex.tok(), "LBR", "ASSIGN");
+    }
+
+
+    private StmSwitch.Case SwitchCase() {
+        lex.eat("CASE");
+        int caseNumber = SignedInt();
+        lex.eat("COLON");
+        Stm stm = Stm();
+        return new StmSwitch.Case(caseNumber, stm);
+    }
+
+    private int SignedInt() {
+        return OptionalSign() * Integer.parseInt(lex.eat("INTLIT"));
+    }
+
+    private int OptionalSign() {
+        switch (lex.tok().type) {
+            case "MINUS":
+                lex.next();
+                return -1;
+            default:
+                return 1;
+        }
+    }
+
+    private Exp Exp() {
+        Exp e1 = SimpleExp();
+        return OperatorClause(e1);
+    }
+
+    private Exp SimpleExp() {
+        switch (lex.tok().type) {
+            case "ID": {
+                String id = lex.tok().image;
+                lex.next();
+
+                if (lex.tok().type.equals("LBR")) {
+                    lex.eat("LBR");
+                    List<Exp> args = Actuals();
+                    lex.eat("RBR");
+                    return new ExpCall(id, args);
+                } else {
+                    return SimpleIdFactor(id);
+                }
+            }
+            case "MINUS", "INTLIT": {
+                return new ExpInt(SignedInt());
+            }
+            case "NOT": {
+                lex.next();
+                return new ExpNot(SimpleExp());
+            }
+            case "LBR": {
+                lex.next();
+                Exp e = Exp();
+                lex.eat("RBR");
+                return e;
+            }
+            case "NULL": {
+                lex.eat("NULL");
+                return new ExpNull();
+            }
+            case "NEW": {
+                // Parse `new int[exp][][]...`
+                lex.eat("NEW");
+                lex.eat("INT_TYPE");
+
+                lex.eat("LSQBR");
+                Exp size = Exp();
+                lex.eat("RSQBR");
+
+                int extraDims = 0;
+                while (lex.tok().type.equals("LSQBR")) {
+                    lex.eat("LSQBR");
+                    lex.eat("RSQBR");
+                    extraDims++;
+                }
+
+                return new ExpNewArray(size, extraDims + 1);
+            }
+            default:
+                throw new ParseException(lex.tok(), "ID", "MINUS", "INTLIT", "NOT", "LBR");
+        }
+    }
+    private Exp SimpleIdFactor(String id) {
+        List<Exp> indices = new ArrayList<>();
+
+        while (lex.tok().type.equals("LSQBR")) {
+            lex.eat("LSQBR");
+            indices.add(Exp());
+            lex.eat("RSQBR");
+        }
+
+        if (lex.tok().type.equals("DOT")) {
+            lex.eat("DOT");
+            lex.eat("LENGTH");
+            return new ExpArrayLength(id, indices);
+        }
+
+        if (!indices.isEmpty()) {
+            return new ExpArrayAccess(id, indices);
+        }
+
+        return new ExpVar(id);
+    }
+
+
+    private Exp OperatorClause(Exp e) {
+        switch (lex.tok().type) {
+            case "MUL": {
+                lex.next();
+                return new ExpTimes(e, SimpleExp());
+            }
+            case "DIV": {
+                lex.next();
+                return new ExpDiv(e, SimpleExp());
+            }
+            case "MINUS": {
+                lex.next();
+                return new ExpMinus(e, SimpleExp());
+            }
+            case "ADD": {
+                lex.next();
+                return new ExpPlus(e, SimpleExp());
+            }
+            case "LT": {
+                lex.next();
+                return new ExpLessThan(e, SimpleExp());
+            }
+            case "LE": {
+                lex.next();
+                return new ExpLessThanEqual(e, SimpleExp());
+            }
+            case "EQ": {
+                lex.next();
+                return new ExpEqual(e, SimpleExp());
+            }
+            case "AND": {
+                lex.next();
+                return new ExpAnd(e, SimpleExp());
+            }
+            case "OR": {
+                lex.next();
+                return new ExpOr(e, SimpleExp());
+            }
+            default:
+                return e;
+        }
+    }
+
+    /**
+     * Parse and pretty-print an LPL source file specified
+     * by a command line argument.
+     * @param args command-line arguments
+     * @throws ParseException if the source file contains syntax errors
+     * @throws IOException
+     */
+    public static void main(String[] args) throws IOException {
+        if (args.length != 1) {
+            System.err.println("Usage: parse.LPLParser <source-file>");
+            System.exit(1);
+        }
+        LPLParser parser = new LPLParser();
+        Program program = parser.parse(args[0]);
+        System.out.println(program);
+    }
+}
