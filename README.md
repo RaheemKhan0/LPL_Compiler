@@ -67,7 +67,3 @@ Each test suite iterates over the fixtures under `data/tests/parser` or `data/te
 - The parser currently records function/procedure bodies but code generation for user-defined routines (`StmMethodCall`, `ExpCall`) and multidimensional arrays (`ExpArrayAccess`) is left as an extension point.
 - `AST.write` writes UTF-8 SSM assembly files; all emitted instructions are buffered until writing occurs, so remember to call it after `Program.compile()`.
 - The project was structured for IntelliJ (`CourseworkPart2.iml`), but any Java build tool can compile it as long as the sbnf and stackmachine libraries are available.
-
-## License
-
-This coursework derives from the IN2029 Language Processors module. Please respect your institution’s academic policies when reusing or referencing this code.
